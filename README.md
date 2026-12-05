@@ -17,6 +17,10 @@ Read the [start-here guide](docs/start-here.md) to choose between session evalua
 Evalxiety answer comparisons, and the historical RegEval case study. It includes a
 no-model-spend starting point and a proposed first experiment.
 
+## Human-data product direction
+
+[From agent traces to defensible human judgments](docs/case-studies/human-data-quality-loop.md) describes the proposed sampling, independent labeling, disagreement adjudication, and research-to-product decision loop. It is a roadmap, **not** a claim that researcher-facing annotation operations are already deployed.
+
 ## What the lab evaluates
 
 An agent can produce a plausible answer while choosing the wrong tool, guessing parameters,
