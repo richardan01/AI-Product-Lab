@@ -1,6 +1,8 @@
 # Documentation
 
-Start with one of four paths:
+New here? Begin with [Start here](start-here.md) for project roles and a first experiment.
+
+Then choose a learning path:
 
 | Time | Path |
 |---|---|

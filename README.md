@@ -11,6 +11,12 @@ AI Product Lab reads a real Claude Code or Codex session, turns it into a normal
 and grades both task success and the trajectory that produced it. The method is local and
 Markdown-native; Claude Code is the current grading runner.
 
+## Start from the top
+
+Read the [start-here guide](docs/start-here.md) to choose between session evaluation,
+Evalxiety answer comparisons, and the historical RegEval case study. It includes a
+no-model-spend starting point and a proposed first experiment.
+
 ## What the lab evaluates
 
 An agent can produce a plausible answer while choosing the wrong tool, guessing parameters,
