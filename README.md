@@ -11,6 +11,12 @@ AI Product Lab reads a real Claude Code or Codex session, turns it into a normal
 and grades both task success and the trajectory that produced it. The method is local and
 Markdown-native; Claude Code is the current grading runner.
 
+## Start from the top
+
+Read the [start-here guide](docs/start-here.md) to choose between session evaluation,
+Evalxiety answer comparisons, and the historical RegEval case study. It includes a
+no-model-spend starting point and a proposed first experiment.
+
 ## Human-data product direction
 
 [From agent traces to defensible human judgments](docs/case-studies/human-data-quality-loop.md) describes the proposed sampling, independent labeling, disagreement adjudication, and research-to-product decision loop. It is a roadmap, **not** a claim that researcher-facing annotation operations are already deployed.
