@@ -8,6 +8,8 @@ import os
 import socket
 import tempfile
 import time
+import uuid
+import hashlib
 from contextlib import contextmanager
 from decimal import Decimal
 from urllib.error import HTTPError, URLError
@@ -202,6 +204,17 @@ def portable_cases(rows):
 def export(out, manifest, records, *, synthetic=False):
     # Evalxiety uses one run per model, with the same case IDs across runs.
     rows = manifest["cases"]
+    # Separate sidecar: never rewrite legacy manifests or checkpoints to add identity.
+    identity_path = out / "evidence-identity.json"
+    manifest_hash = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if identity_path.exists():
+        identity = json.loads(identity_path.read_text())
+        if identity.get("manifest_hash") != manifest_hash:
+            raise RunError("Invalid evidence identity for this manifest.")
+        uuid.UUID(identity["run_uuid"])
+    else:
+        identity = dict(run_uuid=str(uuid.uuid4()), manifest_hash=manifest_hash)
+        freeze(identity_path, identity)
     agent = out / "evalxiety"
     agent.mkdir(exist_ok=True)
     freeze(agent / "agent.json", dict(name="MB-001 discovery", example=False,
@@ -236,8 +249,19 @@ def export(out, manifest, records, *, synthetic=False):
                     line["latency_ms"] = item["latency_ms"]
             else:
                 continue
-            line["portable_evidence"] = envelope(experiment, i, manifest, r, item, digest,
-                                                  status=status, synthetic=synthetic)
+            external_run_id = f'mb001-{identity["run_uuid"]}-model-{i}'
+            provenance = dict(version="mb001-evidence-v1", evidence_stage="discovery",
+                              execution_origin="unverified", external_run_id=external_run_id,
+                              source_trace_id=f'{external_run_id}:{r["case_id"]}',
+                              manifest_hash=manifest_hash)
+            line = dict(case_id=r["case_id"], output=item["response"],
+                        model_id=item.get("resolved_model", item["model_id"]),
+                        timestamp=item["time"], metadata=dict(
+                            item, family_id=r["family_id"], variant=r["variant"],
+                             evalxiety_evidence=provenance))
+            for field in ("latency_ms", "cost_usd"):
+                if item.get(field) is not None:
+                    line[field] = item[field]
             lines.append(line)
         atomic_text(agent / f"traces.model-{i}.jsonl", jsonl(lines))
 

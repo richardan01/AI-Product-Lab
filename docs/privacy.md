@@ -17,6 +17,13 @@ the user's configured inference provider. “Local files” does not mean “no 
 The evaluator must show this disclosure and obtain explicit confirmation before grading any
 non-sample trace.
 
+Optional MB-001 telemetry is an explicit, metadata-only replay of saved synthetic checkpoints;
+review its local plan before sending. It contains no raw prompts or outputs. The [experiment guide](../experiments/README.md#langfuse-observability-optional-p1)
+describes its separate privacy boundary. The native Claude Code Langfuse plugin is a different
+capture path that can transmit full session and tool content. Enable it only for authorized,
+public-safe research projects; do not enable it globally for confidential work. Neither path
+is necessary to run the local evaluator.
+
 ## Before publishing evidence
 
 1. Replace absolute paths, usernames, organization names, and credentials.

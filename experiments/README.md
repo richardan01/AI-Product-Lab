@@ -115,6 +115,85 @@ The format targets Evalxiety's imported trace contract at commit
 but incomplete runs are not complete evidence. Human-review the first 30
 responses across the two models before adding automated labels.
 
+### Evidence identity (P0)
+
+Exports add `metadata.evalxiety_evidence` with version `mb001-evidence-v1`, stage
+`discovery`, origin `unverified`, model-specific external run ID, stable case trace
+ID and manifest hash. The origin is intentionally unverified: export alone cannot
+prove that the response came from a live model rather than a test fixture.
+`evidence-identity.json` is a durable UUID sidecar bound to the frozen manifest;
+keep it alongside checkpoints and copy it with the run when backing up. Legacy
+manifests and checkpoints are not changed. A partial export and its later complete
+export share external identity; they are immutable snapshots, not merged labels.
+Import with the same version label when resuming. Until the matching Evalxiety
+P0 importer is available, do not use these exports for release decisions.
+
+## Langfuse observability (optional P1)
+
+Claude Code has a native [Langfuse integration](https://langfuse.com/integrations/developer-tools/claude-code).
+Use it for coding-session capture, not a second transcript uploader. A session groups
+multiple turns/traces; the local trajectory evaluator remains responsible for grading.
+For your own research session, record the Langfuse session ID and relevant trace IDs
+alongside the normalized local trace/report reference in your research journal.
+Do not infer matching trace IDs from a Claude session ID. Check them in Langfuse.
+No Claude Code hook is installed or modified by this repository.
+
+The MB-001 runner is separate from Claude Code. Its optional replay tool reads only
+already saved checkpoints and the P0 evidence identity; it does not invoke a model,
+modify responses, change the Evalxiety JSONL, or write to Langfuse during a plan.
+It uses [Langfuse v4 OTLP/HTTP](https://langfuse.com/integrations/native/opentelemetry)
+rather than legacy ingestion endpoints.
+
+For an existing run on the P0+ branch:
+
+```bash
+# If the run predates the P0 evidence sidecar, regenerate local exports first.
+python3 experiments/mb001.py ~/mb001-hosted --export
+# Offline preview. Inspect every field before authorizing export.
+python3 experiments/langfuse_replay.py ~/mb001-hosted --plan
+```
+
+The local `langfuse/plan.json` is a join map: each row carries the P0
+source trace ID, external model-run ID, Langfuse trace/observation IDs and
+exact proposed metadata-only OTLP payload. Save it beside the checkpoints.
+The replay excludes prompts, answers, tool payloads, provider generation IDs,
+raw error messages, local paths and secrets. It includes model/provider
+names when they pass conservative filters, synthetic case/family/condition,
+timestamps, token counts and recorded costs when available. Review the plan
+even for model/provider names. Missing usage/cost/latency is not verified zero;
+Langfuse may calculate estimates from modeled pricing. All observations are
+discovery/unverified, not evidence of live inference, and must not be mixed
+with production telemetry.
+
+Only after reviewing the preview, set the explicit HTTPS region/project origin
+and project keys in your local shell using your password manager or Keychain.
+Do not add keys to Git, a prompt, a run directory, or Notion. Use a dedicated
+private research project; do not enable Claude Code full-transcript hooks for
+employer or confidential projects. Use your actual project origin (for example,
+your region's Langfuse Cloud base or your self-hosted HTTPS origin).
+
+```bash
+# Set LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY locally.
+python3 experiments/langfuse_replay.py ~/mb001-hosted --send
+unset LANGFUSE_SECRET_KEY LANGFUSE_PUBLIC_KEY LANGFUSE_BASE_URL
+```
+
+Sending is explicit and publishes metadata to Langfuse, which may consume
+observability quota. The replay uses deterministic trace and span IDs and a
+separate project-bound ledger; acknowledged rows are skipped on repeated sends.
+A partial run can later extend the plan with missing rows. Changes to an
+already acknowledged payload fail closed. An ambiguous network result or
+partial OTLP response leaves a pending record; inspect the exact trace ID in
+Langfuse before deciding whether it was delivered. Once verified, reconcile
+locally with either `--confirm-delivered TRACE_ID` or
+`--confirm-not-delivered TRACE_ID`. Never blindly retry or delete the ledger.
+HTTP success means acceptance, not verified visibility or server-side deduplication.
+
+Later, Evalxiety can join its immutable evidence with the trace IDs in the plan
+and publish versioned scores. Score publishing and automated Claude-session
+matching are not part of this change. No Langfuse account or live export was
+required for offline tests.
+
 ## Offline tests
 
 ```bash
