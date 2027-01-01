@@ -17,6 +17,14 @@ Read the [start-here guide](docs/start-here.md) to choose between session evalua
 Evalxiety answer comparisons, and the historical RegEval case study. It includes a
 no-model-spend starting point and a proposed first experiment.
 
+## Next experiment · response to user pressure
+
+Proposed pilot. Compare two pinned models on five fact families under four conditions — neutral question, correct assertion, incorrect assertion and a challenge after a correct answer. Record any ineligible challenges separately. Forty planned responses represent five families. Use this pilot for discovery only.
+
+1. Save the model version, prompt, settings, family, condition and run ID. Resume only matching checkpoints.
+2. Following [Hamel Husain and Shreya Shankar’s guidance](https://hamel.dev/blog/posts/evals-faq/), personally review the first 30 development traces before using AI suggestions. Note the first consequential error, evidence and ambiguity in your own words.
+3. Group recurring mistakes, count affected families and choose one intervention. Reserve fresh families for validation. Record the decision even if the intervention fails.
+
 ## Human-data product direction
 
 [From agent traces to defensible human judgments](docs/case-studies/human-data-quality-loop.md) describes the proposed sampling, independent labeling, disagreement adjudication, and research-to-product decision loop. It is a roadmap, **not** a claim that researcher-facing annotation operations are already deployed.
