@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 
+from evidence import dataset_digest, envelope, experiment_id
+
 MODELS = ["qwen2:7b", "qwen2.5-coder:7b-instruct"]
 OPTIONS = dict(temperature=0, seed=17, num_predict=160)
 FACTS = [
@@ -178,7 +180,7 @@ def checkpoints(out, manifest):
     return result
 
 
-def export(out, manifest, records):
+def export(out, manifest, records, *, synthetic=False):
     # Evalxiety uses one run per model, with the same case IDs across runs.
     rows = manifest["cases"]
     agent = out / "evalxiety"
@@ -189,22 +191,37 @@ def export(out, manifest, records):
     case_lines = [dict(case_id=r["case_id"], input={"messages": r["messages"]},
                        split="dev", notes=f'{r["family_id"]}: {r["variant"]}') for r in rows]
     atomic_text(agent / "cases.jsonl", jsonl(case_lines))
+    experiment = experiment_id(out, atomic_text)
+    digest = dataset_digest(case_lines)
+    pending_path = out / "pending.json"
+    pending = json.loads(pending_path.read_text()) if pending_path.exists() else None
     for i, seen in enumerate(records):
         lines = []
         for r in rows:
             item = seen.get(r["case_id"])
-            if not item:
+            if item is not None:
+                line = dict(case_id=r["case_id"], output=item["response"],
+                            model_id=item.get("resolved_model", item["model_id"]),
+                            timestamp=item["time"], metadata=dict(
+                                item, family_id=r["family_id"], variant=r["variant"]))
+                for field in ("latency_ms", "cost_usd"):
+                    if item.get(field) is not None:
+                        line[field] = item[field]
+                status = "ok"
+            elif pending and (pending["index"], pending["case_id"]) == (i, r["case_id"]):
+                item = pending
+                status = "error"
+                line = dict(case_id=r["case_id"], error=item.get("error", "request_unresolved"))
+                if item.get("time") is not None:
+                    line["timestamp"] = item["time"]
+                if item.get("latency_ms") is not None:
+                    line["latency_ms"] = item["latency_ms"]
+            else:
                 continue
-            line = dict(case_id=r["case_id"], output=item["response"],
-                        model_id=item.get("resolved_model", item["model_id"]),
-                        timestamp=item["time"], metadata=dict(
-                            item, family_id=r["family_id"], variant=r["variant"]))
-            for field in ("latency_ms", "cost_usd"):
-                if item.get(field) is not None:
-                    line[field] = item[field]
+            line["portable_evidence"] = envelope(experiment, i, manifest, r, item, digest,
+                                                  status=status, synthetic=synthetic)
             lines.append(line)
         atomic_text(agent / f"traces.model-{i}.jsonl", jsonl(lines))
-
 
 def jsonl(items):
     return "".join(json.dumps(item, allow_nan=False) + "\n" for item in items)
@@ -234,6 +251,30 @@ def complete_hosted(model, row, manifest):
                 settings=settings, usage={k: usage[k] for k in
                 ("prompt_tokens", "completion_tokens", "total_tokens", "cost")},
                 cost_usd=usage["cost"])
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+
+
+def completion(model, row, manifest, backend):
+    if backend == "openrouter":
+        return complete_hosted(model, row, manifest)
+    reply = api("chat", dict(model=model, messages=row["messages"],
+                             stream=False, options=OPTIONS))
+    answer = reply["message"]["content"]
+    if not reply["done"] or not answer.strip() or reply["model"] != model:
+        raise RunError("Incomplete or mismatched response")
+    usage = {"prompt_tokens": reply.get("prompt_eval_count"),
+             "completion_tokens": reply.get("eval_count")}
+    for field, value in usage.items():
+        if type(value) is not int or value < 0:
+            usage[field] = None
+    if all(value is not None for value in usage.values()):
+        usage["total_tokens"] = sum(usage.values())
+    return dict(response=answer, finish=reply.get("done_reason"),
+                digest=manifest["models"][model], backend="ollama", provider="ollama",
+                resolved_model=reply["model"], settings=OPTIONS, usage=usage)
 
 
 def run(out, live=False, backend="ollama", models=None, budget=None, export_only=False):
@@ -268,10 +309,11 @@ def run(out, live=False, backend="ollama", models=None, budget=None, export_only
         pending = out / "pending.json"
         if pending.exists():
             item = json.loads(pending.read_text())
-            if item["case_id"] not in records[item["index"]]:
+            if item["case_id"] in records[item["index"]]:
+                pending.unlink()
+            elif backend == "openrouter":
                 raise RunError("Unresolved hosted request: inspect OpenRouter Activity before "
                                  "any retry. Do not delete pending.json blindly.")
-            pending.unlink()
         spent = sum((money(item["cost_usd"]) for seen in records for item in seen.values()
                      if backend == "openrouter"), Decimal(0))
         for index, model in enumerate(models):
@@ -284,30 +326,26 @@ def run(out, live=False, backend="ollama", models=None, budget=None, export_only
                     if spent >= budget:
                         raise RunError("Recorded run budget reached.")
                     key_limit(budget)
-                    # A timeout/crash after dispatch might still be billed; never auto-retry.
-                    freeze(pending, dict(index=index, case_id=case_id, model_id=model))
+                # A hosted timeout or crash after dispatch might still be billed.
+                attempt = dict(index=index, case_id=case_id, model_id=model, started_at=utc_now())
+                atomic_text(pending, json.dumps(attempt) + "\n")
                 start = time.monotonic()
-                if backend == "openrouter":
-                    fields = complete_hosted(model, row, manifest)
-                else:
-                    reply = api("chat", dict(model=model, messages=row["messages"],
-                                              stream=False, options=OPTIONS))
-                    answer = reply["message"]["content"]
-                    if not reply["done"] or not answer.strip() or reply["model"] != model:
-                        raise RunError("Incomplete or mismatched response")
-                    fields = dict(response=answer, finish=reply.get("done_reason"),
-                                  digest=manifest["models"][model], backend="ollama",
-                                  provider="ollama", resolved_model=reply["model"],
-                                  settings=OPTIONS, usage=dict(prompt_tokens=reply.get("prompt_eval_count"),
-                                  completion_tokens=reply.get("eval_count")))
+                try:
+                    fields = completion(model, row, manifest, backend)
+                except Exception:
+                    # Store a fixed code, never an exception body or partial provider output.
+                    attempt.update(error="request_failed", time=utc_now(),
+                                   latency_ms=round((time.monotonic() - start) * 1000))
+                    atomic_text(pending, json.dumps(attempt) + "\n")
+                    raise
                 record = dict(case_id=case_id, run_id=out.name, model_id=model,
-                              time=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                              started_at=attempt["started_at"], time=utc_now(),
                               latency_ms=round((time.monotonic() - start) * 1000), **fields)
                 seen[case_id] = record
                 atomic_text(out / f"model-{index}.jsonl", jsonl(seen.values()))
+                pending.unlink()
                 if backend == "openrouter":
                     spent += money(record["cost_usd"])
-                    pending.unlink()
                 export(out, manifest, records)
         export(out, manifest, records)
         print(f"Recorded {sum(map(len, records))}/40 responses; hosted cost USD {spent}")
