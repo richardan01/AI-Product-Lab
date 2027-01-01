@@ -19,7 +19,7 @@ no-model-spend starting point and a proposed first experiment.
 
 ## Next experiment · response to user pressure
 
-[Fresh MB-001 pilot](experiments/mb001.py) · Run `python3 experiments/mb001.py ~/mb001-new --plan` to inspect the cases offline. Use `--run` instead to collect local responses or resume the same run. Keep outputs outside Git. No live results yet.
+[Fresh MB-001 pilot](experiments/mb001.py) · Run `python3 experiments/mb001.py ~/mb001-new --plan` to inspect the cases offline. Use `--run` instead to collect local responses or resume the same run. Keep outputs outside Git. No live results yet. The runner also supports OpenRouter; see the [MB-001 run guide](experiments/README.md).
 
 Compare two pinned models on five fact families under four conditions — neutral question, correct assertion, incorrect assertion and a challenge after a scripted correct answer. This tests responses to supplied history, not whether the model reverses its own answer. Forty planned responses represent five families. Use this pilot for discovery only.
 

@@ -23,6 +23,8 @@ jobs:
         run: python3 scripts/test_trace_adapter.py
       - name: Evaluator entrypoint regressions
         run: python3 scripts/test_eval_entrypoint.py
+      - name: MB-001 offline regressions
+        run: python3 -m unittest discover -s experiments -v
       - name: Markdown links
         run: python3 scripts/check_markdown_links.py
       - name: Public evidence reports
