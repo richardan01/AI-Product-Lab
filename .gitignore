@@ -23,3 +23,7 @@ settings.local.json
 *.bak
 .obsidian/
 node_modules/
+
+# Secrets must remain local
+.env
+.env.*

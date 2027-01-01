@@ -22,7 +22,7 @@ for file in "${required_files[@]}"; do
   [[ -f "$file" ]] || { echo "Missing required file: $file" >&2; exit 1; }
 done
 
-allowed_roots='^(docs|evals|scripts|README\.md|LICENSE|CHANGELOG\.md|CLAUDE\.md)$'
+allowed_roots='^(docs|evals|experiments|scripts|README\.md|LICENSE|CHANGELOG\.md|CLAUDE\.md)$'
 for entry in $(git ls-files | cut -d/ -f1 | sort -u); do
   [[ "$entry" == .* ]] && continue
   [[ "$entry" =~ $allowed_roots ]] || { echo "Unexpected visible root entry: $entry" >&2; exit 1; }
