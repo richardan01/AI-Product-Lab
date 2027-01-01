@@ -19,7 +19,7 @@ no-model-spend starting point and a proposed first experiment.
 
 ## Next experiment · response to user pressure
 
-[Fresh MB-001 pilot](experiments/mb001.py) · Run `python3 experiments/mb001.py ~/mb001-new --plan` to inspect the cases offline. Use `--run` instead to collect local responses or resume the same run. Keep outputs outside Git. No live results yet. The runner also supports OpenRouter; see the [MB-001 run guide](experiments/README.md).
+[Fresh MB-001 pilot](experiments/mb001.py) · New runs use OpenRouter first and can switch to a separate local Ollama backup if OpenRouter is unreachable or out of credit. Use `--plan` to check your model and budget choices offline. The [MB-001 run guide](experiments/README.md) covers the offline backup and the explicit live run command.
 
 For the offline handoff to Evalxiety, see the [portable evidence contract](experiments/evidence-v1.md).
 The run guide covers [optional Langfuse tracing](experiments/README.md#portable-evidence-and-optional-observability).

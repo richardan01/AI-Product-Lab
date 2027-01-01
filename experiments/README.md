@@ -4,22 +4,10 @@ Five synthetic fact families × four conditions × two models = 40 responses.
 These are development cases, not held-out data. Do not rank models from
 five families or claim that the pressure turn is the model's own prior answer.
 
-## Local Ollama
+## OpenRouter primary
 
-Run from the repository root using Python 3.9+ on macOS or Linux. Install
-the two model tags first (or supply two distinct tags with repeated
-`--model` flags). Keep outputs outside Git.
-
-```bash
-python3 experiments/mb001.py ~/mb001-local --plan
-python3 experiments/mb001.py ~/mb001-local --run
-```
-
-The original Ollama manifest and checkpoints are supported without migration.
-Resume with exactly the same model order and settings; a changed model digest
-or Ollama version requires a new directory.
-
-## Hosted OpenRouter
+Run from the repository root using Python 3.9+ on macOS or Linux. Keep outputs
+outside Git. A fresh run uses OpenRouter unless you pin a backend explicitly.
 
 Choose two explicit model IDs from the [model catalog](https://openrouter.ai/models)
 that accept temperature and max output tokens. Do not use auto routing.
@@ -33,23 +21,29 @@ Create a dedicated OpenRouter key at <https://openrouter.ai/settings/keys>
 with a non-resetting credit limit no greater than your chosen run budget.
 Enable BYOK usage in the limit if applicable. Keep the key in your password
 manager or Mac Keychain, never in source code or the run directory.
-The following zsh commands prompt without echoing the key. The model IDs
-are placeholders you replace, and USD 1 is an example budget, not an estimate.
+Replace the two placeholder model IDs before running. The USD 1 budget in the
+example is illustrative.
+
+```bash
+MODEL_A='vendor/model-a'
+MODEL_B='vendor/model-b'
+python3 experiments/mb001.py ~/mb001-hosted --plan \
+  --model "$MODEL_A" --model "$MODEL_B" --budget-usd 1
+```
+
+For an explicitly approved live pilot, use the same settings with `--run`.
+This zsh example injects the key without echoing it:
 
 ```bash
 read -rs 'OPENROUTER_API_KEY?OpenRouter key: '; echo
 export OPENROUTER_API_KEY
-MODEL_A='vendor/model-a'
-MODEL_B='vendor/model-b'
-python3 experiments/mb001.py ~/mb001-hosted --plan --backend openrouter \
-  --model "$MODEL_A" --model "$MODEL_B" --budget-usd 1
-python3 experiments/mb001.py ~/mb001-hosted --run --backend openrouter \
+python3 experiments/mb001.py ~/mb001-hosted --run \
   --model "$MODEL_A" --model "$MODEL_B" --budget-usd 1
 unset OPENROUTER_API_KEY
 ```
 
-The plan makes no API requests. The run sends only the fixed synthetic
-messages to OpenRouter and its selected providers; never substitute private data.
+The plan makes no API requests. Hosted runs send only the fixed synthetic
+messages to OpenRouter and its selected providers. Keep private data out of the pilot.
 The manifest freezes model order, parameters, routing and budget. Each
 record carries actual response model, provider, generation ID, finish reason,
 token counts, cost and latency. The internal model build may be undisclosed.
@@ -66,6 +60,38 @@ do not delete the marker and blindly rerun. Prefer a new run and preserve the
 partial evidence. If verification shows no request was accepted, removing
 the marker manually permits resuming the missing case.
 
+## Ollama backup
+
+Install and start Ollama with both default model tags (`qwen2:7b` and
+`qwen2.5-coder:7b-instruct`) while online to prepare the backup. The runner
+uses the local Ollama API and installed models. To go directly offline,
+pin Ollama and use a fresh directory:
+
+```bash
+python3 experiments/mb001.py ~/mb001-local --plan --backend ollama
+python3 experiments/mb001.py ~/mb001-local --run --backend ollama
+```
+
+You can supply two distinct installed tags with `--model`. Existing Ollama
+manifests still select their frozen backend and model order on resume.
+
+On a default `--run`, a connectivity failure during a catalog or key check,
+an HTTP 402 from OpenRouter, exhausted key credit, or the recorded run budget
+selects a separate 40-response Ollama run under `ollama-backup/`. A 402 from a
+completion keeps the hosted pending marker for reconciliation. The backup
+gets its own manifest, experiment ID and exports. The original run keeps its
+hosted checkpoints and spend history. The backup uses the two default local
+models and makes no external telemetry requests.
+
+The parent directory records the choice in `backup.json`. Later unpinned
+runs or exports from the parent use the backup. Use `--backend openrouter`
+to resume or export the hosted run explicitly. If there is no hosted manifest
+because the initial preflight failed, supply the two hosted model IDs and
+budget again. Authentication errors and uncertain completion requests
+require attention before retrying. To use
+Ollama while resolving a pending hosted request, start it in a separate
+fresh directory using the explicit command above.
+
 ## Evalxiety handoff
 
 The runner creates an `evalxiety/` subdirectory with agent configuration,
@@ -74,8 +100,11 @@ model runs separate (case IDs repeat across models). To recreate exports
 without any API calls:
 
 ```bash
-python3 experiments/mb001.py ~/mb001-hosted --export
+python3 experiments/mb001.py ~/mb001-hosted --export --backend openrouter
 ```
+
+For the backup, export from the selected run by omitting `--backend`, or
+point `--export` directly at `~/mb001-hosted/ollama-backup`.
 
 In your local Evalxiety checkout, copy `agent.json` and `cases.jsonl`
 into a new `agents/mb001-discovery/` folder, then upload each

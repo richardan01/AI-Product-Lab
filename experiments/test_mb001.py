@@ -1,11 +1,14 @@
 """Offline regression tests; no actual network or paid inference."""
 import json
+import io
 import os
 from decimal import Decimal
+from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 import mb001 as m
 from telemetry import Telemetry
@@ -46,6 +49,115 @@ class RunnerTest(unittest.TestCase):
             m.run(self.out, False, "openrouter", self.models, self.budget)
         self.assertEqual(len(json.loads((self.out / "cases.json").read_text())), 20)
         self.assertFalse((self.out / "manifest.json").exists())
+
+    def test_new_run_defaults_to_openrouter_and_complete_resume_stays_offline(self):
+        with patch.object(m, "hosted", side_effect=self.hosted), patch.object(m, "api", side_effect=AssertionError):
+            with redirect_stdout(io.StringIO()) as stdout:
+                m.run(self.out, models=self.models, budget=self.budget)
+            self.assertIn("40 responses; openrouter", stdout.getvalue())
+            self.assertEqual(self.calls, [])
+            m.run(self.out, True, models=self.models, budget=self.budget)
+        with patch.object(m, "hosted", side_effect=AssertionError), patch.object(m, "api", side_effect=AssertionError):
+            m.run(self.out, True)
+        self.assertEqual(len(self.calls), 40)
+        self.assertFalse((self.out / "backup.json").exists())
+
+    def ollama(self, route, body=None):
+        if route == "tags":
+            return {"models": [{"name": model, "digest": "digest-" + model} for model in m.MODELS]}
+        if route == "version":
+            return {"version": "1"}
+        self.assertEqual(route, "chat")
+        return {"done": True, "model": body["model"], "message": {"content": "local answer"}}
+
+    def test_offline_preflight_uses_and_resumes_local_backup(self):
+        opener = Mock()
+        opener.open.side_effect = URLError(ConnectionRefusedError())
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key", "MB001_LANGFUSE_ENABLED": "true"}), \
+                patch.object(m, "build_opener", return_value=opener), \
+                patch.object(m, "api", side_effect=self.ollama) as local, \
+                patch.object(m.Telemetry, "record", side_effect=AssertionError):
+            m.run(self.out, True, models=self.models, budget=self.budget)
+            m.run(self.out, True)
+            m.run(self.out, export_only=True)
+        self.assertEqual(opener.open.call_count, 1)
+        self.assertEqual(sum(call.args[0] == "chat" for call in local.call_args_list), 40)
+        self.assertFalse((self.out / "manifest.json").exists())
+        backup = self.out / "ollama-backup"
+        for index in range(2):
+            rows = [json.loads(line) for line in (backup / "evalxiety" / f"traces.model-{index}.jsonl").read_text().splitlines()]
+            self.assertEqual(len(rows), 20)
+            self.assertTrue(all(r["portable_evidence"]["backend"] == "ollama" for r in rows))
+            self.assertTrue(all(r["portable_evidence"]["telemetry_status"] == "disabled" for r in rows))
+
+    def test_exhausted_credit_preserves_partial_hosted_run(self):
+        def hosted(route, body=None):
+            if route == "key" and self.calls:
+                return {"data": {"limit": 1, "limit_remaining": 0, "limit_reset": None}}
+            return self.hosted(route, body)
+
+        with patch.object(m, "hosted", side_effect=hosted), patch.object(m, "api", side_effect=self.ollama):
+            m.run(self.out, True, models=self.models, budget=self.budget)
+        with patch.object(m, "hosted", side_effect=AssertionError), patch.object(m, "api", side_effect=AssertionError):
+            m.run(self.out, backend="openrouter", export_only=True)
+        backup = self.out / "ollama-backup" / "evalxiety" / "traces.model-0.jsonl"
+        hosted_trace, = self.traces()
+        local_trace, *_ = map(json.loads, backup.read_text().splitlines())
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(hosted_trace["portable_evidence"]["backend"], "openrouter")
+        self.assertNotEqual(hosted_trace["portable_evidence"]["experiment_id"], local_trace["portable_evidence"]["experiment_id"])
+        self.assertIn("no credit remaining", (self.out / "backup.json").read_text())
+
+    def test_preflight_http_402_permits_backup_but_auth_failure_does_not(self):
+        for status, expected in [(402, m.HostedUnavailable), (401, m.RunError)]:
+            with self.subTest(status=status), patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key"}):
+                opener = Mock()
+                opener.open.side_effect = HTTPError("https://openrouter.ai/api/v1/key", status, "synthetic", {}, None)
+                with patch.object(m, "build_opener", return_value=opener), self.assertRaises(expected) as error:
+                    m.hosted("key")
+                self.assertIs(type(error.exception), expected)
+
+    def test_completion_http_402_keeps_hosted_pending_marker_and_uses_local_backup(self):
+        real_hosted = m.hosted
+        opener = Mock()
+        opener.open.side_effect = HTTPError("https://openrouter.ai/api/v1/chat/completions", 402, "synthetic", {}, None)
+
+        def hosted(route, body=None):
+            if route == "chat/completions":
+                return real_hosted(route, body)
+            return self.hosted(route, body)
+
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-key"}), \
+                patch.object(m, "build_opener", return_value=opener), \
+                patch.object(m, "hosted", side_effect=hosted), patch.object(m, "api", side_effect=self.ollama):
+            m.run(self.out, True, models=self.models, budget=self.budget)
+        self.assertEqual(opener.open.call_count, 1)
+        self.assertTrue((self.out / "pending.json").exists())
+        self.assertTrue((self.out / "ollama-backup" / "model-1.jsonl").exists())
+        with patch.object(m, "hosted", side_effect=AssertionError):
+            with self.assertRaisesRegex(m.RunError, "Unresolved hosted request"):
+                m.run(self.out, True, "openrouter")
+
+    def test_explicit_hosted_backend_disables_backup(self):
+        with patch.object(m, "hosted", side_effect=m.HostedUnavailable("OpenRouter unreachable")), \
+                patch.object(m, "api", side_effect=AssertionError), self.assertRaises(m.HostedUnavailable):
+            m.run(self.out, True, "openrouter", self.models, self.budget)
+        self.assertFalse((self.out / "backup.json").exists())
+
+    def test_unresolved_hosted_request_stops_before_transport_or_backup(self):
+        def broken(route, body=None):
+            if route == "chat/completions":
+                raise m.RunError("OpenRouter completion timeout")
+            return self.hosted(route, body)
+
+        with patch.object(m, "hosted", side_effect=broken), patch.object(m, "api", side_effect=AssertionError):
+            with self.assertRaisesRegex(m.RunError, "timeout"):
+                m.run(self.out, True, models=self.models, budget=self.budget)
+        with patch.object(m, "hosted", side_effect=AssertionError), patch.object(m, "api", side_effect=AssertionError):
+            with self.assertRaisesRegex(m.RunError, "Unresolved hosted request"):
+                m.run(self.out, True)
+        self.assertFalse((self.out / "backup.json").exists())
+        self.assertTrue((self.out / "pending.json").exists())
 
     def test_hosted_40_seed_usage_resume_export(self):
         self.run_hosted()

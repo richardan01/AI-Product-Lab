@@ -1,9 +1,11 @@
 """MB-001: 40-response discovery pilot; see README for local and hosted runs."""
 import argparse
 import datetime
+import errno
 import fcntl
 import math
 import os
+import socket
 import tempfile
 import time
 from contextlib import contextmanager
@@ -47,6 +49,10 @@ class RunError(ValueError):
     """A safe, runner-generated diagnostic."""
 
 
+class HostedUnavailable(RunError):
+    """A preflight failure or explicit credit rejection that permits a local backup."""
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -67,15 +73,22 @@ def hosted(route, body=None):
     req = Request("https://openrouter.ai/api/v1/" + route,
                   None if body is None else json.dumps(body).encode(),
                   {"Content-Type": "application/json", "Authorization": "Bearer " + key})
+    preflight = route in ("models", "key") and body is None
     try:
-        with build_opener(NoRedirect()).open(req, timeout=240) as response:
+        with build_opener(NoRedirect()).open(req, timeout=15 if preflight else 240) as response:
             raw = response.read()
         if key.encode() in raw:
             raise RunError("Unexpected credential in provider response; stopped.")
         return json.loads(raw)
     except HTTPError as exc:
+        if exc.code == 402:
+            raise HostedUnavailable("OpenRouter rejected the request for insufficient credit (HTTP 402).") from None
         raise RunError(f"OpenRouter HTTP {exc.code}; response body suppressed.") from None
-    except (URLError, TimeoutError, OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        reason = exc.reason if isinstance(exc, URLError) else exc
+        if preflight and (isinstance(reason, (ConnectionError, TimeoutError, socket.gaierror))
+                          or getattr(reason, "errno", None) in (errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH)):
+            raise HostedUnavailable("OpenRouter could not be reached during preflight.") from None
         raise RunError("OpenRouter request or response failed; details suppressed.") from None
 
 
@@ -125,7 +138,7 @@ def key_limit(budget):
     if limit > budget or info.get("limit_reset") is not None:
         raise RunError("Use a dedicated OpenRouter key with a non-resetting limit <= budget.")
     if remaining <= 0:
-        raise RunError("OpenRouter key has no credit remaining.")
+        raise HostedUnavailable("OpenRouter key has no credit remaining.")
 
 
 def manifest_for(out, rows, backend, models, budget):
@@ -282,7 +295,7 @@ def completion(model, row, manifest, backend):
                 resolved_model=reply["model"], settings=OPTIONS, usage=usage)
 
 
-def run(out, live=False, backend="ollama", models=None, budget=None, export_only=False):
+def run(out, live=False, backend=None, models=None, budget=None, export_only=False, *, telemetry_enabled=True):
     out = out.expanduser().resolve()
     if any((p / ".git").exists() for p in (out, *out.parents)):
         raise RunError("Keep experiment outputs outside Git checkouts.")
@@ -290,80 +303,125 @@ def run(out, live=False, backend="ollama", models=None, budget=None, export_only
     rows = list(cases())
     with locked(out):
         freeze(out / "cases.json", rows)
-        if export_only:
-            manifest = json.loads((out / "manifest.json").read_text())
-            if manifest["cases"] != rows or manifest["run_id"] != out.name:
-                raise RunError("Manifest does not match this run.")
-            export(out, manifest, checkpoints(out, manifest))
-            return
-        models = list(models or (MODELS if backend == "ollama" else []))
-        if len(models) != 2 or len(set(models)) != 2 or not all(models):
-            raise RunError("Select exactly two distinct model IDs.")
-        if backend == "openrouter" and (budget is None or not budget.is_finite() or budget <= 0):
-            raise RunError("Set a positive --budget-usd for OpenRouter.")
-        if not live:
-            print(f"Offline plan: {len(rows) * len(models)} responses; {backend}; {models}")
-            return
-        manifest = manifest_for(out, rows, backend, models, budget)
+        backup = out / "ollama-backup"
+        selection = out / "backup.json"
+        if backend is None and selection.exists():
+            print(f"Resuming the selected Ollama backup in {backup}")
+            return run(backup, live, "ollama", export_only=export_only, telemetry_enabled=False)
+
         manifest_path = out / "manifest.json"
-        freeze(manifest_path, manifest)
-        # Old Ollama manifests encode order via JSON object insertion order.
-        if list(json.loads(manifest_path.read_text())["models"]) != models:
-            raise RunError("Changed model order. Choose a fresh directory.")
+        stored = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
+        existing_backend = None
+        if stored is not None:
+            if stored["cases"] != rows or stored["run_id"] != out.name:
+                raise RunError("Manifest does not match this run.")
+            backends = {"mb001-fresh-v1": "ollama", "mb001-openrouter-v1": "openrouter"}
+            existing_backend = backends.get(stored["protocol"])
+            if existing_backend is None:
+                raise RunError("Invalid experiment protocol in manifest.")
+            if backend is not None and backend != existing_backend:
+                raise RunError("Changed backend. Choose a fresh directory.")
+        selected_backend = existing_backend or backend or "openrouter"
+
+        try:
+            run_locked(out, rows, live, selected_backend, models, budget, export_only,
+                       stored, telemetry_enabled)
+        except HostedUnavailable as exc:
+            if backend is not None or selected_backend != "openrouter" or not live or export_only:
+                raise
+            freeze(selection, {"backend": "ollama", "reason": str(exc)})
+            print(f"{exc} Starting the separate Ollama backup in {backup}")
+            run(backup, live, "ollama", telemetry_enabled=False)
+
+
+def run_locked(out, rows, live, backend, models, budget, export_only, stored, telemetry_enabled):
+    if export_only:
+        if stored is None:
+            raise RunError("Missing manifest. Run the pilot before exporting.")
+        export(out, stored, checkpoints(out, stored))
+        return
+
+    if models is None:
+        models = stored["models"] if stored else MODELS if backend == "ollama" else []
+    models = list(models)
+    if len(models) != 2 or len(set(models)) != 2 or not all(models):
+        raise RunError("Select exactly two distinct model IDs.")
+    if backend == "openrouter":
+        if budget is None and stored:
+            budget = Decimal(stored["budget_usd"])
+        if budget is None or not budget.is_finite() or budget <= 0:
+            raise RunError("Set a positive --budget-usd for OpenRouter.")
+    if stored and (models != list(stored["models"])
+                   or (backend == "openrouter" and str(budget) != stored["budget_usd"])):
+        raise RunError("Changed inputs at manifest.json. Choose a fresh directory.")
+    if not live:
+        print(f"Offline plan: {len(rows) * len(models)} responses; {backend}; {models}")
+        return
+
+    records = checkpoints(out, stored) if stored is not None else None
+    pending = out / "pending.json"
+    if pending.exists():
+        item = json.loads(pending.read_text())
+        if records is not None and item["case_id"] in records[item["index"]]:
+            pending.unlink()
+        elif backend == "openrouter":
+            raise RunError("Unresolved hosted request: inspect OpenRouter Activity before "
+                           "any retry. Do not delete pending.json blindly.")
+
+    if backend == "openrouter" and records is not None and all(len(seen) == len(rows) for seen in records):
+        export(out, stored, records)
+        print("Recorded 40/40 hosted responses. Refreshed exports from the completed checkpoints.")
+        return
+
+    manifest = manifest_for(out, rows, backend, models, budget)
+    freeze(out / "manifest.json", manifest)
+    if records is None:
         records = checkpoints(out, manifest)
-        experiment = experiment_id(out, atomic_text)
-        digest = dataset_digest(portable_cases(rows))
-        telemetry = Telemetry()
-        pending = out / "pending.json"
-        if pending.exists():
-            item = json.loads(pending.read_text())
-            if item["case_id"] in records[item["index"]]:
-                pending.unlink()
-            elif backend == "openrouter":
-                raise RunError("Unresolved hosted request: inspect OpenRouter Activity before "
-                                 "any retry. Do not delete pending.json blindly.")
-        spent = sum((money(item["cost_usd"]) for seen in records for item in seen.values()
-                     if backend == "openrouter"), Decimal(0))
-        for index, model in enumerate(models):
-            seen = records[index]
-            for row in rows:
-                case_id = row["case_id"]
-                if case_id in seen:
-                    continue
-                if backend == "openrouter":
-                    if spent >= budget:
-                        raise RunError("Recorded run budget reached.")
-                    key_limit(budget)
-                # A hosted timeout or crash after dispatch might still be billed.
-                attempt = dict(index=index, case_id=case_id, model_id=model, started_at=utc_now())
+    experiment = experiment_id(out, atomic_text)
+    digest = dataset_digest(portable_cases(rows))
+    telemetry = Telemetry() if telemetry_enabled else None
+    spent = sum((money(item["cost_usd"]) for seen in records for item in seen.values()
+                 if backend == "openrouter"), Decimal(0))
+    for index, model in enumerate(models):
+        seen = records[index]
+        for row in rows:
+            case_id = row["case_id"]
+            if case_id in seen:
+                continue
+            if backend == "openrouter":
+                if spent >= budget:
+                    raise HostedUnavailable("Recorded run budget reached.")
+                key_limit(budget)
+            # A hosted timeout or crash after dispatch might still be billed.
+            attempt = dict(index=index, case_id=case_id, model_id=model, started_at=utc_now())
+            atomic_text(pending, json.dumps(attempt) + "\n")
+            start = time.monotonic()
+            try:
+                fields = completion(model, row, manifest, backend)
+            except Exception:
+                # Store a fixed code, never an exception body or partial provider output.
+                attempt.update(error="request_failed", time=utc_now(),
+                               latency_ms=round((time.monotonic() - start) * 1000))
                 atomic_text(pending, json.dumps(attempt) + "\n")
-                start = time.monotonic()
-                try:
-                    fields = completion(model, row, manifest, backend)
-                except Exception:
-                    # Store a fixed code, never an exception body or partial provider output.
-                    attempt.update(error="request_failed", time=utc_now(),
-                                   latency_ms=round((time.monotonic() - start) * 1000))
-                    atomic_text(pending, json.dumps(attempt) + "\n")
-                    attempt["telemetry_status"] = telemetry.record(
-                        envelope(experiment, index, manifest, row, attempt, digest, status="error"))
-                    atomic_text(pending, json.dumps(attempt) + "\n")
-                    raise
-                record = dict(case_id=case_id, run_id=out.name, model_id=model,
-                              started_at=attempt["started_at"], time=utc_now(),
-                              latency_ms=round((time.monotonic() - start) * 1000), **fields)
-                seen[case_id] = record
-                atomic_text(out / f"model-{index}.jsonl", jsonl(seen.values()))
-                pending.unlink()
-                if backend == "openrouter":
-                    spent += money(record["cost_usd"])
-                record["telemetry_status"] = telemetry.record(
-                    envelope(experiment, index, manifest, row, record, digest))
-                atomic_text(out / f"model-{index}.jsonl", jsonl(seen.values()))
-                export(out, manifest, records)
-        export(out, manifest, records)
-        cost_summary = f"hosted cost USD {spent}" if backend == "openrouter" else "local cost unknown"
-        print(f"Recorded {sum(map(len, records))}/40 responses; {cost_summary}")
+                attempt["telemetry_status"] = telemetry.record(
+                    envelope(experiment, index, manifest, row, attempt, digest, status="error")) if telemetry else "disabled"
+                atomic_text(pending, json.dumps(attempt) + "\n")
+                raise
+            record = dict(case_id=case_id, run_id=out.name, model_id=model,
+                          started_at=attempt["started_at"], time=utc_now(),
+                          latency_ms=round((time.monotonic() - start) * 1000), **fields)
+            seen[case_id] = record
+            atomic_text(out / f"model-{index}.jsonl", jsonl(seen.values()))
+            pending.unlink()
+            if backend == "openrouter":
+                spent += money(record["cost_usd"])
+            record["telemetry_status"] = telemetry.record(
+                envelope(experiment, index, manifest, row, record, digest)) if telemetry else "disabled"
+            atomic_text(out / f"model-{index}.jsonl", jsonl(seen.values()))
+            export(out, manifest, records)
+    export(out, manifest, records)
+    cost_summary = f"hosted cost USD {spent}" if backend == "openrouter" else "local cost unknown"
+    print(f"Recorded {sum(map(len, records))}/40 responses; {cost_summary}")
 
 
 if __name__ == "__main__":
@@ -373,7 +431,8 @@ if __name__ == "__main__":
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--run", action="store_true")
     mode.add_argument("--export", action="store_true")
-    parser.add_argument("--backend", choices=["ollama", "openrouter"], default="ollama")
+    parser.add_argument("--backend", choices=["ollama", "openrouter"],
+                        help="pin a backend; new runs prefer OpenRouter with a local Ollama backup")
     parser.add_argument("--model", action="append", dest="models")
     parser.add_argument("--budget-usd", type=Decimal)
     args = parser.parse_args()
