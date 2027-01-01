@@ -86,6 +86,19 @@ The format targets Evalxiety's imported trace contract at commit
 but incomplete runs are not complete evidence. Human-review the first 30
 responses across the two models before adding automated labels.
 
+### Evidence identity (P0)
+
+Exports add `metadata.evalxiety_evidence` with version `mb001-evidence-v1`, stage
+`discovery`, origin `unverified`, model-specific external run ID, stable case trace
+ID and manifest hash. The origin is intentionally unverified: export alone cannot
+prove that the response came from a live model rather than a test fixture.
+`evidence-identity.json` is a durable UUID sidecar bound to the frozen manifest;
+keep it alongside checkpoints and copy it with the run when backing up. Legacy
+manifests and checkpoints are not changed. A partial export and its later complete
+export share external identity; they are immutable snapshots, not merged labels.
+Import with the same version label when resuming. Until the matching Evalxiety
+P0 importer is available, do not use these exports for release decisions.
+
 ## Offline tests
 
 ```bash
