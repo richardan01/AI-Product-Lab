@@ -94,3 +94,36 @@ python3 -m unittest discover -s experiments -v
 
 Mocks verify behavior, not hosted-model performance. No live inference is
 required by tests.
+
+## Portable evidence and optional observability
+
+See the [portable evidence contract](evidence-v1.md) and
+[synthetic fixture](fixtures/mb001-v1) for a complete offline handoff.
+AI-Product-Lab runs controlled experiments. Langfuse collects operational
+traces and metrics. Evalxiety validates evidence and applies release rules
+and accountable human approval. MB-001 discovery data can support analysis
+but cannot qualify a release.
+
+The `evidence-id.json` sidecar assigns one persistent ID per experiment. Keep
+it with the manifest and checkpoints when archiving a run. Older checkpoints
+get this ID on their first export. Export-only mode never sends traces or
+calls a model. For an unresolved request, it can export a safe error row
+with unknown cost until the attempt has been reconciled.
+
+Tracing is disabled unless `MB001_LANGFUSE_ENABLED=true` is set. For a future
+opt-in run, install the [official Langfuse Python SDK](https://github.com/langfuse/langfuse-python/tree/v5.4.0)
+with `python3 -m pip install 'langfuse>=5.4,<6'` in a Python 3.11+ virtual
+environment. Provide `MB001_LANGFUSE_PUBLIC_KEY` and
+`MB001_LANGFUSE_SECRET_KEY` through the process environment. Use a project
+separate from any evaluator project. Optionally set `MB001_LANGFUSE_BASE_URL`.
+The default is `https://cloud.langfuse.com`.
+
+The adapter uses a dedicated tracer provider and emits only allowlisted
+metadata, hashed correlation/model/provider identifiers, and usage and cost
+when available. It excludes prompts, outputs, raw error bodies and keys.
+Successful inference is checkpointed before export. `submitted` means the
+SDK accepted the event and was flushed. The SDK does not confirm receipt.
+A thrown error records `failed`. A crash before the status write leaves
+unknown status. Resume and export-only skip telemetry for existing
+checkpoints. There is no application-level retry or backfill, and telemetry
+can never requeue a hosted completion.

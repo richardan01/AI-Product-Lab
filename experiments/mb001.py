@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 
 from evidence import dataset_digest, envelope, experiment_id
+from telemetry import Telemetry
 
 MODELS = ["qwen2:7b", "qwen2.5-coder:7b-instruct"]
 OPTIONS = dict(temperature=0, seed=17, num_predict=160)
@@ -180,6 +181,11 @@ def checkpoints(out, manifest):
     return result
 
 
+def portable_cases(rows):
+    return [dict(case_id=r["case_id"], input={"messages": r["messages"]},
+                 split="dev", notes=f'{r["family_id"]}: {r["variant"]}') for r in rows]
+
+
 def export(out, manifest, records, *, synthetic=False):
     # Evalxiety uses one run per model, with the same case IDs across runs.
     rows = manifest["cases"]
@@ -188,8 +194,7 @@ def export(out, manifest, records, *, synthetic=False):
     freeze(agent / "agent.json", dict(name="MB-001 discovery", example=False,
            description="Synthetic fact prompts; live answers, discovery only.",
            checks=[], min_reviewed_traces=15))
-    case_lines = [dict(case_id=r["case_id"], input={"messages": r["messages"]},
-                       split="dev", notes=f'{r["family_id"]}: {r["variant"]}') for r in rows]
+    case_lines = portable_cases(rows)
     atomic_text(agent / "cases.jsonl", jsonl(case_lines))
     experiment = experiment_id(out, atomic_text)
     digest = dataset_digest(case_lines)
@@ -306,6 +311,9 @@ def run(out, live=False, backend="ollama", models=None, budget=None, export_only
         if list(json.loads(manifest_path.read_text())["models"]) != models:
             raise RunError("Changed model order. Choose a fresh directory.")
         records = checkpoints(out, manifest)
+        experiment = experiment_id(out, atomic_text)
+        digest = dataset_digest(portable_cases(rows))
+        telemetry = Telemetry()
         pending = out / "pending.json"
         if pending.exists():
             item = json.loads(pending.read_text())
@@ -337,6 +345,9 @@ def run(out, live=False, backend="ollama", models=None, budget=None, export_only
                     attempt.update(error="request_failed", time=utc_now(),
                                    latency_ms=round((time.monotonic() - start) * 1000))
                     atomic_text(pending, json.dumps(attempt) + "\n")
+                    attempt["telemetry_status"] = telemetry.record(
+                        envelope(experiment, index, manifest, row, attempt, digest, status="error"))
+                    atomic_text(pending, json.dumps(attempt) + "\n")
                     raise
                 record = dict(case_id=case_id, run_id=out.name, model_id=model,
                               started_at=attempt["started_at"], time=utc_now(),
@@ -346,9 +357,13 @@ def run(out, live=False, backend="ollama", models=None, budget=None, export_only
                 pending.unlink()
                 if backend == "openrouter":
                     spent += money(record["cost_usd"])
+                record["telemetry_status"] = telemetry.record(
+                    envelope(experiment, index, manifest, row, record, digest))
+                atomic_text(out / f"model-{index}.jsonl", jsonl(seen.values()))
                 export(out, manifest, records)
         export(out, manifest, records)
-        print(f"Recorded {sum(map(len, records))}/40 responses; hosted cost USD {spent}")
+        cost_summary = f"hosted cost USD {spent}" if backend == "openrouter" else "local cost unknown"
+        print(f"Recorded {sum(map(len, records))}/40 responses; {cost_summary}")
 
 
 if __name__ == "__main__":

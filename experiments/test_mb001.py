@@ -5,13 +5,17 @@ from decimal import Decimal
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import mb001 as m
+from telemetry import Telemetry
 
 
 class RunnerTest(unittest.TestCase):
     def setUp(self):
+        disabled = patch.dict(os.environ, {"MB001_LANGFUSE_ENABLED": "false"})
+        disabled.start()
+        self.addCleanup(disabled.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.out = Path(self.tmp.name) / "run"
@@ -69,6 +73,84 @@ class RunnerTest(unittest.TestCase):
         self.run_hosted()
         self.assertEqual(len(self.calls), 43)
         self.assertEqual(len(path.read_text().splitlines()), 20)
+
+    def traces(self, slot=0):
+        path = self.out / "evalxiety" / f"traces.model-{slot}.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    def test_portable_rows_reconcile_and_reexport_with_stable_ids(self):
+        self.run_hosted()
+        left, right = self.traces(0), self.traces(1)
+        self.assertEqual([line["case_id"] for line in left], [line["case_id"] for line in right])
+        rows = [line["portable_evidence"] for line in left + right]
+        self.assertEqual(len({r["experiment_id"] for r in rows}), 1)
+        self.assertEqual(len({r["run_id"] for r in rows}), 2)
+        self.assertEqual(len({r["correlation_id"] for r in rows}), 40)
+        self.assertTrue(all(r["dataset"] == rows[0]["dataset"] for r in rows))
+        self.assertTrue(all(r["rubric"] is None and r["telemetry_status"] == "disabled" for r in rows))
+        m.run(self.out, export_only=True)
+        self.assertEqual(self.traces(), left)
+
+    def test_crash_after_checkpoint_resumes_without_duplicating_dispatch(self):
+        original = m.atomic_text
+
+        def interrupt(path, value):
+            original(path, value)
+            if path.name == "model-0.jsonl":
+                raise KeyboardInterrupt()
+
+        with patch.object(m, "atomic_text", side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_hosted()
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue((self.out / "pending.json").exists())
+        self.run_hosted()
+        self.assertEqual(len(self.calls), 40)
+        self.assertFalse((self.out / "pending.json").exists())
+        self.assertIsNone(self.traces()[0]["portable_evidence"]["telemetry_status"])
+
+    def test_failure_exports_safe_error_and_unknown_cost(self):
+        def broken(route, body=None):
+            if route == "chat/completions":
+                raise m.RunError("private provider response")
+            return self.hosted(route, body)
+
+        with patch.object(m, "hosted", side_effect=broken):
+            with self.assertRaises(m.RunError):
+                m.run(self.out, True, "openrouter", self.models, self.budget)
+        m.run(self.out, export_only=True)
+        trace, = self.traces()
+        self.assertEqual(trace["error"], "request_failed")
+        self.assertNotIn("output", trace)
+        self.assertNotIn("private provider response", json.dumps(trace))
+        self.assertIsNone(trace["portable_evidence"]["cost_usd"])
+        self.assertEqual(trace["portable_evidence"]["status"], "error")
+
+    def test_exporter_outage_preserves_checkpoint_and_redacts_metadata(self):
+        client = Mock()
+        client.flush.side_effect = RuntimeError("private telemetry exception")
+        with patch.object(Telemetry, "client", client), patch.dict(os.environ, {
+            "MB001_LANGFUSE_ENABLED": "true", "MB001_LANGFUSE_PUBLIC_KEY": "test-public",
+            "MB001_LANGFUSE_SECRET_KEY": "test-secret",
+        }):
+            self.run_hosted()
+            self.run_hosted()
+        self.assertEqual(len(self.calls), 40)
+        self.assertEqual(client.start_observation.call_count, 40)
+        kwargs = client.start_observation.call_args.kwargs
+        self.assertNotIn("input", kwargs)
+        self.assertNotIn("output", kwargs)
+        self.assertNotIn("test-secret", json.dumps(kwargs))
+        self.assertNotIn("vendor/model-b", json.dumps(kwargs))
+        self.assertIn("correlation_id_sha256", kwargs["metadata"])
+        self.assertEqual(self.traces()[0]["portable_evidence"]["telemetry_status"], "failed")
+
+    def test_disabled_telemetry_skips_sdk_and_missing_credentials_fail_closed(self):
+        with patch.object(Telemetry, "client", new_callable=lambda: Mock(side_effect=AssertionError)) as client:
+            self.assertEqual(Telemetry().record({}), "disabled")
+            with patch.dict(os.environ, {"MB001_LANGFUSE_ENABLED": "true", "MB001_LANGFUSE_PUBLIC_KEY": "", "MB001_LANGFUSE_SECRET_KEY": ""}):
+                self.assertEqual(Telemetry().record({}), "failed")
+            client.assert_not_called()
 
     def test_changed_budget_or_models_rejected(self):
         self.run_hosted()
