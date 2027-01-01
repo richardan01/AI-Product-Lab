@@ -176,16 +176,18 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(rows[0]["cost_usd"], .001)
             self.assertEqual(rows[0]["metadata"]["provider"], "Test")
             for row in rows:
-                provenance = row["metadata"]["evalxiety_evidence"]
-                self.assertEqual(provenance["version"], "mb001-evidence-v1")
-                self.assertEqual(provenance["evidence_stage"], "discovery")
-                self.assertEqual(provenance["execution_origin"], "unverified")
-                self.assertEqual(provenance["source_trace_id"], provenance["external_run_id"] + ":" + row["case_id"])
-            self.assertEqual(len({r["metadata"]["evalxiety_evidence"]["external_run_id"] for r in rows}), 1)
+                # One canonical contract: no competing provenance block in metadata.
+                self.assertNotIn("evalxiety_evidence", row["metadata"])
+                evidence = row["portable_evidence"]
+                self.assertEqual((evidence["schema_version"], evidence["purpose"]), (1, "discovery"))
+                self.assertFalse(evidence["synthetic"])
+                self.assertEqual(evidence["correlation_id"], evidence["run_id"] + "/" + row["case_id"])
+            self.assertEqual(len({r["portable_evidence"]["run_id"] for r in rows}), 1)
+        self.assertFalse((self.out / "evidence-identity.json").exists())
         paths = [self.out / "evalxiety" / f"traces.model-{i}.jsonl" for i in range(2)]
         before = [p.read_bytes() for p in paths]
-        self.assertNotEqual(json.loads(before[0].splitlines()[0])["metadata"]["evalxiety_evidence"]["external_run_id"],
-                            json.loads(before[1].splitlines()[0])["metadata"]["evalxiety_evidence"]["external_run_id"])
+        self.assertNotEqual(json.loads(before[0].splitlines()[0])["portable_evidence"]["run_id"],
+                            json.loads(before[1].splitlines()[0])["portable_evidence"]["run_id"])
         with patch.object(m, "hosted", side_effect=AssertionError):
             m.run(self.out, export_only=True)
         self.assertEqual(before, [p.read_bytes() for p in paths])

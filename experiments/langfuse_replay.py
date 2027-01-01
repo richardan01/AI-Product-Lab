@@ -54,23 +54,24 @@ def build_plan(out):
         raise ValueError("Only the frozen, synthetic MB-001 protocol is supported.")
     if manifest.get("protocol") not in ("mb001-fresh-v1", "mb001-openrouter-v1") or len(manifest["models"]) != 2:
         raise ValueError("Unsupported MB-001 manifest.")
-    identity = json.loads((out / "evidence-identity.json").read_text())
-    manifest_hash = digest(manifest)
-    if identity.get("manifest_hash") != manifest_hash:
-        raise ValueError("Evidence identity does not match manifest.")
-    run_uuid = str(uuid.UUID(identity["run_uuid"]))
-    if run_uuid != identity["run_uuid"]:
+    # Same identity as the portable_evidence export; never create it here.
+    path = out / "evidence-id.json"
+    if not path.exists():
+        raise ValueError("Missing evidence-id.json. Run mb001.py --export first.")
+    experiment = json.loads(path.read_text())["experiment_id"]
+    if str(uuid.UUID(experiment, version=4)) != experiment:
         raise ValueError("Invalid evidence identity.")
+    manifest_hash = digest(manifest)
     records = mb001.checkpoints(out, manifest)
     traces = []
     for i, seen in enumerate(records):
-        external_run_id = f"mb001-{run_uuid}-model-{i}"
+        external_run_id = f"{experiment}/model-{i}"
         for case in manifest["cases"]:
             case_id = case["case_id"]
             if case_id not in seen:
                 continue
             item = seen[case_id]
-            source_trace_id = f"{external_run_id}:{case_id}"
+            source_trace_id = f"{external_run_id}/{case_id}"  # = portable_evidence.correlation_id
             trace_id = hashlib.sha256(("mb001-trace:" + source_trace_id).encode()).hexdigest()[:32]
             span_id = hashlib.sha256(("mb001-generation:" + source_trace_id).encode()).hexdigest()[:16]
             end = timestamp_ns(item["time"])
