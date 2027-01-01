@@ -59,16 +59,31 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(len({r["case_id"] for r in rows}), 20)
             self.assertEqual(rows[0]["cost_usd"], .001)
             self.assertEqual(rows[0]["metadata"]["provider"], "Test")
+            for row in rows:
+                provenance = row["metadata"]["evalxiety_evidence"]
+                self.assertEqual(provenance["version"], "mb001-evidence-v1")
+                self.assertEqual(provenance["evidence_stage"], "discovery")
+                self.assertEqual(provenance["execution_origin"], "unverified")
+                self.assertEqual(provenance["source_trace_id"], provenance["external_run_id"] + ":" + row["case_id"])
+            self.assertEqual(len({r["metadata"]["evalxiety_evidence"]["external_run_id"] for r in rows}), 1)
+        paths = [self.out / "evalxiety" / f"traces.model-{i}.jsonl" for i in range(2)]
+        before = [p.read_bytes() for p in paths]
+        self.assertNotEqual(json.loads(before[0].splitlines()[0])["metadata"]["evalxiety_evidence"]["external_run_id"],
+                            json.loads(before[1].splitlines()[0])["metadata"]["evalxiety_evidence"]["external_run_id"])
         with patch.object(m, "hosted", side_effect=AssertionError):
             m.run(self.out, export_only=True)
+        self.assertEqual(before, [p.read_bytes() for p in paths])
 
     def test_hosted_missing_rows_resume(self):
         self.run_hosted()
+        original = (self.out / "evalxiety" / "traces.model-1.jsonl").read_text().splitlines()
         path = self.out / "model-1.jsonl"
         path.write_text("\n".join(path.read_text().splitlines()[:-3]) + "\n")
         self.run_hosted()
         self.assertEqual(len(self.calls), 43)
         self.assertEqual(len(path.read_text().splitlines()), 20)
+        resumed = (self.out / "evalxiety" / "traces.model-1.jsonl").read_text().splitlines()
+        self.assertEqual(original[:17], resumed[:17])
 
     def test_changed_budget_or_models_rejected(self):
         self.run_hosted()
