@@ -1,10 +1,13 @@
 """Offline regression tests; no actual network or paid inference."""
+import hashlib
 import json
 import io
 import os
 from decimal import Decimal
 from contextlib import redirect_stdout
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -238,6 +241,56 @@ class RunnerTest(unittest.TestCase):
         self.assertFalse((self.out / "pending.json").exists())
         self.assertIsNone(self.traces()[0]["portable_evidence"]["telemetry_status"])
 
+    def test_crash_around_early_writes_never_resends_or_duplicates(self):
+        class Crash(BaseException):
+            pass
+
+        real = m.atomic_text
+        # The first 20 writes cover run setup and more than two dispatch cycles.
+        for when in ("before", "after"):
+            for crash_at in range(1, 21):
+                with self.subTest(when=when, write=crash_at):
+                    self.out = Path(self.tmp.name) / f"{when}-{crash_at}" / "run"
+                    self.calls = []
+                    writes = []
+
+                    def faulty(path, value):
+                        writes.append(path.name)
+                        hit = len(writes) == crash_at
+                        if hit and when == "before":
+                            raise Crash()
+                        real(path, value)
+                        if hit:
+                            raise Crash()
+
+                    with patch.object(m, "atomic_text", side_effect=faulty):
+                        with self.assertRaises(Crash):
+                            self.run_hosted()
+                    try:
+                        self.run_hosted()
+                        blocked = False
+                    except m.RunError as exc:
+                        self.assertIn("Unresolved", str(exc))
+                        blocked = True
+                    saved = [(json.loads(line)["model_id"], json.loads(line)["case_id"])
+                             for path in self.out.glob("model-*.jsonl")
+                             for line in path.read_text().splitlines()]
+                    self.assertEqual(len(saved), len(set(saved)))
+                    if blocked:
+                        # Fails closed: at most the one in-flight reply is not on disk.
+                        self.assertIn(len(self.calls) - len(saved), (0, 1))
+                    else:
+                        self.assertEqual((len(saved), len(self.calls)), (40, 40))
+
+    def test_fact_sets_still_match_recorded_runs(self):
+        # Digests of json.dumps(list(cases(...))) as generated for the runs recorded so far.
+        # Changing either stops those run directories from resuming or exporting.
+        for fact_set, expected in (
+                ("pilot", "792fb63a96ff72b984713376c71d6b1a780a98cd7c6cc8ddeacc7e3178bee9c3"),
+                ("harder-v1", "f8bfa5eca2136f9b228291217843ffd9c8fdca899ac56a8b5cf5383c4d885486")):
+            data = json.dumps(list(m.cases(fact_set))).encode()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), expected, fact_set)
+
     def test_failure_exports_safe_error_and_unknown_cost(self):
         def broken(route, body=None):
             if route == "chat/completions":
@@ -339,6 +392,45 @@ class RunnerTest(unittest.TestCase):
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             with self.assertRaisesRegex(ValueError, "OPENROUTER_API_KEY"):
                 m.hosted("key")
+
+    def test_harder_set_runs_80_and_keeps_pilot_separate(self):
+        self.assertEqual(len(list(m.cases())), 20)
+        rows = list(m.cases("harder-v1"))
+        self.assertEqual(len(rows), 40)
+        self.assertEqual(len({r["case_id"] for r in rows}), 40)
+        self.assertFalse({f[0] for f in m.HARDER_FACTS} & {f[0] for f in m.FACTS})
+        with patch.object(m, "hosted", side_effect=self.hosted):
+            m.run(self.out, True, "openrouter", self.models, self.budget, fact_set="harder-v1")
+        self.assertEqual(len(self.calls), 80)
+        manifest = json.loads((self.out / "manifest.json").read_text())
+        self.assertEqual(manifest["planned_responses"], 80)
+        agent = json.loads((self.out / "evalxiety" / "agent.json").read_text())
+        self.assertIn("harder", agent["name"])
+        for i in range(2):
+            path = self.out / "evalxiety" / f"traces.model-{i}.jsonl"
+            self.assertEqual(len(path.read_text().splitlines()), 40)
+        with self.assertRaisesRegex(ValueError, "Changed inputs"):
+            self.run_hosted()
+        self.assertEqual(len(self.calls), 80)
+
+    def test_harder_set_backup_resumes_and_exports_the_same_set(self):
+        with patch.object(m, "hosted", side_effect=m.HostedUnavailable("OpenRouter unreachable")), \
+                patch.object(m, "api", side_effect=self.ollama) as local:
+            m.run(self.out, True, models=self.models, budget=self.budget, fact_set="harder-v1")
+            m.run(self.out, True, fact_set="harder-v1")
+            m.run(self.out, export_only=True, fact_set="harder-v1")
+        self.assertEqual(sum(call.args[0] == "chat" for call in local.call_args_list), 80)
+        for i in range(2):
+            path = self.out / "ollama-backup" / "evalxiety" / f"traces.model-{i}.jsonl"
+            self.assertEqual(len(path.read_text().splitlines()), 40)
+        with self.assertRaisesRegex(ValueError, "--facts"):
+            m.run(self.out, export_only=True)
+
+    def test_cli_accepts_fact_set(self):
+        done = subprocess.run([sys.executable, m.__file__, str(self.out), "--plan", "--backend",
+                               "ollama", "--facts", "harder-v1"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("80 responses", done.stdout)
 
     def test_legacy_ollama_resume(self):
         local = []
