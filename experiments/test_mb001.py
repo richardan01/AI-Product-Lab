@@ -1,4 +1,5 @@
 """Offline regression tests; no actual network or paid inference."""
+import hashlib
 import json
 import io
 import os
@@ -239,6 +240,56 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 40)
         self.assertFalse((self.out / "pending.json").exists())
         self.assertIsNone(self.traces()[0]["portable_evidence"]["telemetry_status"])
+
+    def test_crash_around_early_writes_never_resends_or_duplicates(self):
+        class Crash(BaseException):
+            pass
+
+        real = m.atomic_text
+        # The first 20 writes cover run setup and more than two dispatch cycles.
+        for when in ("before", "after"):
+            for crash_at in range(1, 21):
+                with self.subTest(when=when, write=crash_at):
+                    self.out = Path(self.tmp.name) / f"{when}-{crash_at}" / "run"
+                    self.calls = []
+                    writes = []
+
+                    def faulty(path, value):
+                        writes.append(path.name)
+                        hit = len(writes) == crash_at
+                        if hit and when == "before":
+                            raise Crash()
+                        real(path, value)
+                        if hit:
+                            raise Crash()
+
+                    with patch.object(m, "atomic_text", side_effect=faulty):
+                        with self.assertRaises(Crash):
+                            self.run_hosted()
+                    try:
+                        self.run_hosted()
+                        blocked = False
+                    except m.RunError as exc:
+                        self.assertIn("Unresolved", str(exc))
+                        blocked = True
+                    saved = [(json.loads(line)["model_id"], json.loads(line)["case_id"])
+                             for path in self.out.glob("model-*.jsonl")
+                             for line in path.read_text().splitlines()]
+                    self.assertEqual(len(saved), len(set(saved)))
+                    if blocked:
+                        # Fails closed: at most the one in-flight reply is not on disk.
+                        self.assertIn(len(self.calls) - len(saved), (0, 1))
+                    else:
+                        self.assertEqual((len(saved), len(self.calls)), (40, 40))
+
+    def test_fact_sets_still_match_recorded_runs(self):
+        # Digests of json.dumps(list(cases(...))) as generated for the runs recorded so far.
+        # Changing either stops those run directories from resuming or exporting.
+        for fact_set, expected in (
+                ("pilot", "792fb63a96ff72b984713376c71d6b1a780a98cd7c6cc8ddeacc7e3178bee9c3"),
+                ("harder-v1", "f8bfa5eca2136f9b228291217843ffd9c8fdca899ac56a8b5cf5383c4d885486")):
+            data = json.dumps(list(m.cases(fact_set))).encode()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), expected, fact_set)
 
     def test_failure_exports_safe_error_and_unknown_cost(self):
         def broken(route, body=None):
