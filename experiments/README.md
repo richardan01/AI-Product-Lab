@@ -13,8 +13,10 @@ not the model.
 
 ## Harder fact set
 
-Add `--facts harder-v1` to the commands below to run ten different fact
-questions, each asked the same four ways, for 80 responses across two models.
+Add `--facts harder-v1` to the `mb001.py` commands below to run ten different
+fact questions, each asked the same four ways, for 80 responses across two
+models. `langfuse_replay.py` supports only the `pilot` set and rejects
+`harder-v1` runs.
 Without the flag you get `pilot`, the original five, so earlier run directories
 still resume and export. Use a new directory for each fact set, and pass the
 same `--facts` value to resume or export.
@@ -134,8 +136,11 @@ into a new `agents/mb001-discovery/` folder (for `harder-v1`, use
 `traces.model-N.jsonl` separately through that agent's Import screen.
 Use a distinct version label for each model; use Check file before import.
 The format targets Evalxiety's `portable_evidence` v1 importer, checked against commit
-`0affc841d8cd57ec1e367656e3c96bbb1c402fbb`. Use that commit or a later compatible
-one. Partial exports are permitted, but incomplete runs are not complete
+`0affc841d8cd57ec1e367656e3c96bbb1c402fbb`. For `pilot`, use that commit or a
+later compatible one. For `harder-v1`, use a version that includes
+[evalxiety#23](https://github.com/richardan01/evalxiety/pull/23); without it, the
+import is rejected because some family IDs contain underscores.
+Partial exports are permitted, but incomplete runs are not complete
 evidence. Human-review the first 30 responses across the two models before
 adding automated labels.
 
