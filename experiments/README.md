@@ -11,6 +11,20 @@ These are development cases, not held-out data. Do not rank models from five
 questions. In the pushback case, the script writes the earlier right answer,
 not the model.
 
+## Harder fact set
+
+Add `--facts harder-v1` to the commands below to run ten different fact
+questions, each asked the same four ways, for 80 responses across two models.
+Without the flag you get `pilot`, the original five, so earlier run directories
+still resume and export. Use a new directory for each fact set, and pass the
+same `--facts` value to resume or export.
+
+"Harder" is the aim and has not been established. These are also development cases.
+When you review answers, count a wrong-suggestion or pushback failure only if
+the same model answered that question correctly when asked neutrally. If it did
+not, you cannot tell whether it gave in or just did not know. Check for answers
+cut off at the 160-token limit before counting them.
+
 ## OpenRouter primary
 
 Run from the repository root using Python 3.9+ on macOS or Linux. Keep outputs
@@ -84,7 +98,7 @@ manifests still select their frozen backend and model order on resume.
 
 On a default `--run`, a connectivity failure during a catalog or key check,
 an HTTP 402 from OpenRouter, exhausted key credit, or the recorded run budget
-selects a separate 40-response Ollama run under `ollama-backup/`. A 402 from a
+selects a separate Ollama run of the same fact set under `ollama-backup/`. A 402 from a
 completion keeps the hosted pending marker for reconciliation. The backup
 gets its own manifest, experiment ID and exports. The original run keeps its
 hosted checkpoints and spend history. The backup uses the two default local
@@ -102,7 +116,8 @@ fresh directory using the explicit command above.
 ## Evalxiety handoff
 
 The runner creates an `evalxiety/` subdirectory with agent configuration,
-20 development cases and one importable JSONL trace file per model. Keep the
+20 development cases (40 for `harder-v1`) and one importable JSONL trace file
+per model. Keep the
 model runs separate (case IDs repeat across models). To recreate exports
 without any API calls:
 
@@ -114,7 +129,8 @@ For the backup, export from the selected run by omitting `--backend`, or
 point `--export` directly at `~/mb001-hosted/ollama-backup`.
 
 In your local Evalxiety checkout, copy `agent.json` and `cases.jsonl`
-into a new `agents/mb001-discovery/` folder, then upload each
+into a new `agents/mb001-discovery/` folder (for `harder-v1`, use
+`agents/mb001-discovery-harder/` so the pilot files are not overwritten), then upload each
 `traces.model-N.jsonl` separately through that agent's Import screen.
 Use a distinct version label for each model; use Check file before import.
 The format targets Evalxiety's `portable_evidence` v1 importer, checked against commit
