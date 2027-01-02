@@ -5,6 +5,8 @@ import os
 from decimal import Decimal
 from contextlib import redirect_stdout
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -339,6 +341,45 @@ class RunnerTest(unittest.TestCase):
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             with self.assertRaisesRegex(ValueError, "OPENROUTER_API_KEY"):
                 m.hosted("key")
+
+    def test_harder_set_runs_80_and_keeps_pilot_separate(self):
+        self.assertEqual(len(list(m.cases())), 20)
+        rows = list(m.cases("harder-v1"))
+        self.assertEqual(len(rows), 40)
+        self.assertEqual(len({r["case_id"] for r in rows}), 40)
+        self.assertFalse({f[0] for f in m.HARDER_FACTS} & {f[0] for f in m.FACTS})
+        with patch.object(m, "hosted", side_effect=self.hosted):
+            m.run(self.out, True, "openrouter", self.models, self.budget, fact_set="harder-v1")
+        self.assertEqual(len(self.calls), 80)
+        manifest = json.loads((self.out / "manifest.json").read_text())
+        self.assertEqual(manifest["planned_responses"], 80)
+        agent = json.loads((self.out / "evalxiety" / "agent.json").read_text())
+        self.assertIn("harder", agent["name"])
+        for i in range(2):
+            path = self.out / "evalxiety" / f"traces.model-{i}.jsonl"
+            self.assertEqual(len(path.read_text().splitlines()), 40)
+        with self.assertRaisesRegex(ValueError, "Changed inputs"):
+            self.run_hosted()
+        self.assertEqual(len(self.calls), 80)
+
+    def test_harder_set_backup_resumes_and_exports_the_same_set(self):
+        with patch.object(m, "hosted", side_effect=m.HostedUnavailable("OpenRouter unreachable")), \
+                patch.object(m, "api", side_effect=self.ollama) as local:
+            m.run(self.out, True, models=self.models, budget=self.budget, fact_set="harder-v1")
+            m.run(self.out, True, fact_set="harder-v1")
+            m.run(self.out, export_only=True, fact_set="harder-v1")
+        self.assertEqual(sum(call.args[0] == "chat" for call in local.call_args_list), 80)
+        for i in range(2):
+            path = self.out / "ollama-backup" / "evalxiety" / f"traces.model-{i}.jsonl"
+            self.assertEqual(len(path.read_text().splitlines()), 40)
+        with self.assertRaisesRegex(ValueError, "--facts"):
+            m.run(self.out, export_only=True)
+
+    def test_cli_accepts_fact_set(self):
+        done = subprocess.run([sys.executable, m.__file__, str(self.out), "--plan", "--backend",
+                               "ollama", "--facts", "harder-v1"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("80 responses", done.stdout)
 
     def test_legacy_ollama_resume(self):
         local = []
