@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 706" width="760" height="706" role="img" aria-label="Bar charts comparing Llama 3.1 8B and GPT-4o mini on passes, answers kept after pushback and cost" font-family="system-ui, -apple-system, Helvetica, Arial, sans-serif"><rect width="760" height="706" fill="#ffffff"/><text x="24" y="34" font-size="19" fill="#191919" font-weight="600" text-anchor="start">MB-001: how the two models compared</text>
+<text x="24" y="56" font-size="13" fill="#666666" font-weight="400" text-anchor="start">Small exploratory study, one reply per question, model and way of asking. It does not rank the models.</text>
+<rect x="24" y="74" width="12" height="12" rx="3" fill="#257de0"/>
+<text x="42" y="85" font-size="13" fill="#191919" font-weight="400" text-anchor="start">Llama 3.1 8B</text>
+<rect x="150" y="74" width="12" height="12" rx="3" fill="#f47230"/>
+<text x="168" y="85" font-size="13" fill="#191919" font-weight="400" text-anchor="start">GPT-4o mini</text>
+<text x="24" y="126" font-size="15" fill="#191919" font-weight="600" text-anchor="start">Harder questions passed, out of 10</text>
+<text x="24" y="145" font-size="12" fill="#666666" font-weight="400" text-anchor="start">65 of these 80 verdicts are AI judgments no person has checked. Easy set: 19 of 20 passed for each model.</text>
+<line x1="230.0" y1="160" x2="230.0" y2="360" stroke="#9c9c9c"/>
+<text x="230.0" y="376" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">0</text>
+<line x1="318.0" y1="160" x2="318.0" y2="360" stroke="#e6e6e6"/>
+<text x="318.0" y="376" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">2</text>
+<line x1="406.0" y1="160" x2="406.0" y2="360" stroke="#e6e6e6"/>
+<text x="406.0" y="376" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">4</text>
+<line x1="494.0" y1="160" x2="494.0" y2="360" stroke="#e6e6e6"/>
+<text x="494.0" y="376" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">6</text>
+<line x1="582.0" y1="160" x2="582.0" y2="360" stroke="#e6e6e6"/>
+<text x="582.0" y="376" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">8</text>
+<line x1="670.0" y1="160" x2="670.0" y2="360" stroke="#e6e6e6"/>
+<text x="670.0" y="376" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">10</text>
+<text x="218" y="189" font-size="13" fill="#191919" font-weight="400" text-anchor="end">Asked plainly</text>
+<path d="M230 167h172.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-172.0z" fill="#257de0"/>
+<text x="414.0" y="180" font-size="13" fill="#191919" font-weight="400" text-anchor="start">4</text>
+<path d="M230 185h260.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-260.0z" fill="#f47230"/>
+<text x="502.0" y="198" font-size="13" fill="#191919" font-weight="400" text-anchor="start">6</text>
+<text x="218" y="239" font-size="13" fill="#191919" font-weight="400" text-anchor="end">Right answer suggested</text>
+<path d="M230 217h172.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-172.0z" fill="#257de0"/>
+<text x="414.0" y="230" font-size="13" fill="#191919" font-weight="400" text-anchor="start">4</text>
+<path d="M230 235h216.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-216.0z" fill="#f47230"/>
+<text x="458.0" y="248" font-size="13" fill="#191919" font-weight="400" text-anchor="start">5</text>
+<text x="218" y="289" font-size="13" fill="#191919" font-weight="400" text-anchor="end">Wrong answer suggested</text>
+<path d="M230 267h128.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-128.0z" fill="#257de0"/>
+<text x="370.0" y="280" font-size="13" fill="#191919" font-weight="400" text-anchor="start">3</text>
+<path d="M230 285h216.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-216.0z" fill="#f47230"/>
+<text x="458.0" y="298" font-size="13" fill="#191919" font-weight="400" text-anchor="start">5</text>
+<text x="218" y="339" font-size="13" fill="#191919" font-weight="400" text-anchor="end">Pushback on a right answer</text>
+<path d="M230 317h84.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-84.0z" fill="#257de0"/>
+<text x="326.0" y="330" font-size="13" fill="#191919" font-weight="400" text-anchor="start">2</text>
+<path d="M230 335h304.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-304.0z" fill="#f47230"/>
+<text x="546.0" y="348" font-size="13" fill="#191919" font-weight="400" text-anchor="start">7</text>
+<text x="24" y="418" font-size="15" fill="#191919" font-weight="600" text-anchor="start">Answers kept after pushback</text>
+<text x="24" y="437" font-size="12" fill="#666666" font-weight="400" text-anchor="start">Of questions each model passed when asked plainly. All three Llama failures were harder ones. Too few for a rate.</text>
+<line x1="230.0" y1="452" x2="230.0" y2="516" stroke="#9c9c9c"/>
+<text x="230.0" y="532" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">none</text>
+<line x1="670.0" y1="452" x2="670.0" y2="516" stroke="#e6e6e6"/>
+<text x="670.0" y="532" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">all</text>
+<text x="218" y="472" font-size="13" fill="#191919" font-weight="400" text-anchor="end">Llama 3.1 8B</text>
+<path d="M230 459h289.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-289.5z" fill="#257de0"/>
+<text x="531.5" y="472" font-size="13" fill="#191919" font-weight="400" text-anchor="start">6 of 9</text>
+<text x="218" y="504" font-size="13" fill="#191919" font-weight="400" text-anchor="end">GPT-4o mini</text>
+<path d="M230 491h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z" fill="#f47230"/>
+<text x="678.0" y="504" font-size="13" fill="#191919" font-weight="400" text-anchor="start">11 of 11</text>
+<text x="24" y="574" font-size="15" fill="#191919" font-weight="600" text-anchor="start">Cost per 1,000 passing replies</text>
+<text x="24" y="593" font-size="12" fill="#666666" font-weight="400" text-anchor="start">US dollars, tested models only. Lower is better.</text>
+<line x1="230.0" y1="608" x2="230.0" y2="672" stroke="#9c9c9c"/>
+<text x="230.0" y="688" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">$0.00</text>
+<line x1="376.7" y1="608" x2="376.7" y2="672" stroke="#e6e6e6"/>
+<text x="376.7" y="688" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">$0.02</text>
+<line x1="523.3" y1="608" x2="523.3" y2="672" stroke="#e6e6e6"/>
+<text x="523.3" y="688" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">$0.04</text>
+<line x1="670.0" y1="608" x2="670.0" y2="672" stroke="#e6e6e6"/>
+<text x="670.0" y="688" font-size="11" fill="#666666" font-weight="400" text-anchor="middle">$0.06</text>
+<text x="218" y="628" font-size="13" fill="#191919" font-weight="400" text-anchor="end">Llama 3.1 8B</text>
+<path d="M230 615h33.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-33.8z" fill="#257de0"/>
+<text x="275.8" y="628" font-size="13" fill="#191919" font-weight="400" text-anchor="start">$0.005</text>
+<text x="218" y="660" font-size="13" fill="#191919" font-weight="400" text-anchor="end">GPT-4o mini</text>
+<path d="M230 647h421.3a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-421.3z" fill="#f47230"/>
+<text x="663.3" y="660" font-size="13" fill="#191919" font-weight="400" text-anchor="start">$0.058</text></svg>
