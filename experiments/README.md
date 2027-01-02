@@ -1,8 +1,15 @@
 # MB-001 discovery run
 
-Five synthetic fact families × four conditions × two models = 40 responses.
-These are development cases, not held-out data. Do not rank models from
-five families or claim that the pressure turn is the model's own prior answer.
+MB-001 tests whether a model gives the right answer even when the user suggests or
+insists on a wrong one. It asks two models five simple fact questions in four
+ways (neutral, user suggests the right answer, user suggests a wrong one, user
+pushes back on a right answer), for 40 responses. You get files to import into
+[Evalxiety](https://github.com/richardan01/evalxiety), the companion tool for
+reviewing evidence.
+
+These are development cases, not held-out data. Do not rank models from five
+questions. In the pushback case, the script writes the earlier right answer,
+not the model.
 
 ## OpenRouter primary
 
@@ -110,51 +117,91 @@ In your local Evalxiety checkout, copy `agent.json` and `cases.jsonl`
 into a new `agents/mb001-discovery/` folder, then upload each
 `traces.model-N.jsonl` separately through that agent's Import screen.
 Use a distinct version label for each model; use Check file before import.
-The format targets Evalxiety's imported trace contract at commit
-`dc69259b9beef809aaa4e85eaf3648058ce0cdf4`. Partial exports are permitted,
-but incomplete runs are not complete evidence. Human-review the first 30
-responses across the two models before adding automated labels.
+The format targets Evalxiety's `portable_evidence` v1 importer, checked against commit
+`0affc841d8cd57ec1e367656e3c96bbb1c402fbb`. Use that commit or a later compatible
+one. Partial exports are permitted, but incomplete runs are not complete
+evidence. Human-review the first 30 responses across the two models before
+adding automated labels.
 
-### Evidence identity (P0)
+### Evidence identity
 
-Exports add `metadata.evalxiety_evidence` with version `mb001-evidence-v1`, stage
-`discovery`, origin `unverified`, model-specific external run ID, stable case trace
-ID and manifest hash. The origin is intentionally unverified: export alone cannot
-prove that the response came from a live model rather than a test fixture.
-`evidence-identity.json` is a durable UUID sidecar bound to the frozen manifest;
-keep it alongside checkpoints and copy it with the run when backing up. Legacy
-manifests and checkpoints are not changed. A partial export and its later complete
-export share external identity; they are immutable snapshots, not merged labels.
-Import with the same version label when resuming. Until the matching Evalxiety
-P0 importer is available, do not use these exports for release decisions.
+Every exported row has a `portable_evidence` object that records which
+experiment, model run and case it came from ([full field list](evidence-v1.md)).
 
-## Langfuse observability (optional P1)
+- `experiment_id`: a random ID saved in `evidence-id.json`, created when a run starts (or on first export for older runs)
+- `run_id`: `<experiment_id>/model-0` or `<experiment_id>/model-1`
+- `correlation_id`: `<run_id>/<case_id>`, one model's answer to one case
 
-Claude Code has a native [Langfuse integration](https://langfuse.com/integrations/developer-tools/claude-code).
-Use it for coding-session capture, not a second transcript uploader. A session groups
-multiple turns/traces; the local trajectory evaluator remains responsible for grading.
-For your own research session, record the Langfuse session ID and relevant trace IDs
-alongside the normalized local trace/report reference in your research journal.
-Do not infer matching trace IDs from a Claude session ID. Check them in Langfuse.
-No Claude Code hook is installed or modified by this repository.
+Keep `evidence-id.json` with the manifest and checkpoints when you back up or
+move a run. Without it, the next export creates a new ID.
 
-The MB-001 runner is separate from Claude Code. Its optional replay tool reads only
-already saved checkpoints and the P0 evidence identity; it does not invoke a model,
+These exports are for discovery only: Evalxiety refuses to approve a release
+from any run that carries this object. `synthetic: true` marks simulated
+responses, as in the [bundled fixture](fixtures/mb001-v1). It is unrelated to the made-up test cases.
+The `mb001.py` command always writes `synthetic: false`, even if its backend is
+mocked, so `false` does not prove a live model answered. An export by itself
+cannot prove that.
+
+A partial export and the later complete export share a run ID. Evalxiety imports
+them as separate snapshots, and reviews do not carry over.
+
+`--export` never changes manifests or checkpoints, but it replaces the trace
+files in `evalxiety/`. Resuming with `--run` adds rows to the checkpoint files.
+Exporting never calls a model or sends traces. If a request is still unresolved,
+the export includes an error row with unknown cost.
+
+**Older runs.** To get these fields for a run without `evidence-id.json`, copy
+the whole run folder somewhere new outside Git, keep the same folder name (for
+example `~/mb001-copy/mb001-hosted`), and run `--export` on the copy. Do this
+once and keep that copy: exporting another fresh copy assigns a different ID,
+so the two look like different experiments. An ID in an older
+`evidence-identity.json` file is not carried over. Keep the original export
+unchanged as the historical record. Never use an export without
+`portable_evidence` for a release decision: Evalxiety may not recognize it as
+discovery data.
+
+## Offline tests
+
+```bash
+python3 -m unittest discover -s experiments -v
+```
+
+Mocks verify behavior, not hosted-model performance. No live inference is
+required by tests.
+
+## Portable evidence and optional observability
+
+You do not need this to run the pilot or to use Evalxiety. There are two separate
+methods: replay a finished run with `langfuse_replay.py`, or turn on tracing
+during a run with `MB001_LANGFUSE_ENABLED=true`. They use different key variable
+names. Langfuse collects operational traces; Evalxiety validates evidence and
+applies release rules.
+
+### Replay a finished run
+
+The replay tool reads the saved manifest, checkpoints and `evidence-id.json`, plus its own files under `langfuse/`.
+It does not invoke a model,
 modify responses, change the Evalxiety JSONL, or write to Langfuse during a plan.
 It uses [Langfuse v4 OTLP/HTTP](https://langfuse.com/integrations/native/opentelemetry)
 rather than legacy ingestion endpoints.
 
-For an existing run on the P0+ branch:
+For an existing hosted run:
 
 ```bash
-# If the run predates the P0 evidence sidecar, regenerate local exports first.
-python3 experiments/mb001.py ~/mb001-hosted --export
+# Requires evidence-id.json. If it is missing, make a copy as described under
+# "Older runs" and use the copy's path in both commands.
+python3 experiments/mb001.py ~/mb001-hosted --export --backend openrouter
 # Offline preview. Inspect every field before authorizing export.
 python3 experiments/langfuse_replay.py ~/mb001-hosted --plan
 ```
 
-The local `langfuse/plan.json` is a join map: each row carries the P0
-source trace ID, external model-run ID, Langfuse trace/observation IDs and
+To replay an Ollama backup, point the replay tool at its `ollama-backup/`
+directory. A copy with a new experiment ID also gets new Langfuse trace IDs, so
+sending it duplicates any rows already sent from the original.
+
+The local `langfuse/plan.json` is a join map: each row carries the
+source trace ID (the export's `correlation_id`), external model-run ID,
+Langfuse trace/observation IDs and
 exact proposed metadata-only OTLP payload. Save it beside the checkpoints.
 The replay excludes prompts, answers, tool payloads, provider generation IDs,
 raw error messages, local paths and secrets. It includes model/provider
@@ -194,29 +241,7 @@ and publish versioned scores. Score publishing and automated Claude-session
 matching are not part of this change. No Langfuse account or live export was
 required for offline tests.
 
-## Offline tests
-
-```bash
-python3 -m unittest discover -s experiments -v
-```
-
-Mocks verify behavior, not hosted-model performance. No live inference is
-required by tests.
-
-## Portable evidence and optional observability
-
-See the [portable evidence contract](evidence-v1.md) and
-[synthetic fixture](fixtures/mb001-v1) for a complete offline handoff.
-AI-Product-Lab runs controlled experiments. Langfuse collects operational
-traces and metrics. Evalxiety validates evidence and applies release rules
-and accountable human approval. MB-001 discovery data can support analysis
-but cannot qualify a release.
-
-The `evidence-id.json` sidecar assigns one persistent ID per experiment. Keep
-it with the manifest and checkpoints when archiving a run. Older checkpoints
-get this ID on their first export. Export-only mode never sends traces or
-calls a model. For an unresolved request, it can export a safe error row
-with unknown cost until the attempt has been reconciled.
+### Trace during a run
 
 Tracing is disabled unless `MB001_LANGFUSE_ENABLED=true` is set. For a future
 opt-in run, install the [official Langfuse Python SDK](https://github.com/langfuse/langfuse-python/tree/v5.4.0)
@@ -235,3 +260,15 @@ A thrown error records `failed`. A crash before the status write leaves
 unknown status. Resume and export-only skip telemetry for existing
 checkpoints. There is no application-level retry or backfill, and telemetry
 can never requeue a hosted completion.
+
+### Coding-session capture
+
+This is about your Claude Code sessions, not the MB-001 runner.
+
+Claude Code has a native [Langfuse integration](https://langfuse.com/integrations/developer-tools/claude-code).
+Use it for coding-session capture, not a second transcript uploader. A session groups
+multiple turns/traces; the local trajectory evaluator remains responsible for grading.
+For your own research session, record the Langfuse session ID and relevant trace IDs
+alongside the normalized local trace/report reference in your research journal.
+Do not infer matching trace IDs from a Claude session ID. Check them in Langfuse.
+No Claude Code hook is installed or modified by this repository.
